@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Video Lie Detection (Fixed)</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+
+<style>
+body {
+  background:#0b0f1a;
+  color:#00d4ff;
+  font-family: monospace;
+  text-align:center;
+}
+video {
+  width:480px;
+  margin:10px;
+  border:2px solid #00d4ff;
+}
+button, input {
+  margin:10px;
+  padding:10px;
+}
+</style>
+</head>
+
+<body>
+
+<h2>📂 Upload Video Lie Detection</h2>
+
+<input type="file" id="upload" accept="video/*">
+<br>
+
+<video id="video" controls></video>
+<br>
+
+<button id="analyzeBtn">🧠 Analyze Video</button>
+
+<h3>Face Score: <span id="faceScore">--</span>%</h3>
+<h3>Voice Score: <span id="voiceScore">--</span>%</h3>
+<h2>🔥 Final Lie Probability: <span id="finalScore">--</span>%</h2>
+
+<script>
+// ═══════════════════════════════
+// GLOBALS
+// ═══════════════════════════════
+const video = document.getElementById('video');
+
+let audioCtx, analyser, source;
+let analyzing = false;
+
+let faceScore = 0;
+let voiceScore = 0;
+
+// STORE HISTORY
+let faceHistory = [];
+let voiceHistory = [];
+
+// ═══════════════════════════════
+// LOAD MODELS
+// ═══════════════════════════════
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
+
+async function loadModels() {
+  await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+  await faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL);
+}
+loadModels();
+
+// ═══════════════════════════════
+// UPLOAD VIDEO
+// ═══════════════════════════════
+document.getElementById('upload').addEventListener('change', function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  video.src = URL.createObjectURL(file);
+});
+
+// ═══════════════════════════════
+// AUDIO SETUP
+// ═══════════════════════════════
+function setupAudio() {
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  analyser = audioCtx.createAnalyser();
+
+  source = audioCtx.createMediaElementSource(video);
+  source.connect(analyser);
+  analyser.connect(audioCtx.destination);
+
+  analyser.fftSize = 2048;
+}
+
+// ═══════════════════════════════
+// VOICE ANALYSIS
+// ═══════════════════════════════
+function analyzeVoice() {
+  const data = new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(data);
+
+  let sum = 0;
+  for (let i = 0; i < data.length; i++) {
+    sum += data[i] * data[i];
+  }
+
+  const rms = Math.sqrt(sum / data.length);
+
+  voiceScore = Math.min(100, Math.round(rms * 1500));
+
+  voiceHistory.push(voiceScore);
+}
+
+// ═══════════════════════════════
+// FACE ANALYSIS
+// ═══════════════════════════════
+async function analyzeFace() {
+  const result = await faceapi.detectSingleFace(
+    video,
+    new faceapi.TinyFaceDetectorOptions()
+  ).withFaceExpressions();
+
+  if (result) {
+    const e = result.expressions;
+
+    faceScore = Math.round(
+      (e.fearful * 35) +
+      (e.angry * 25) +
+      (e.disgusted * 25) +
+      (e.surprised * 10) +
+      (e.sad * 5)
+    );
+
+    faceHistory.push(faceScore);
+  }
+}
+
+// ═══════════════════════════════
+// MAIN LOOP
+// ═══════════════════════════════
+function runAnalysis() {
+  if (!analyzing) return;
+
+  analyzeFace();
+  analyzeVoice();
+
+  document.getElementById('faceScore').textContent = faceScore;
+  document.getElementById('voiceScore').textContent = voiceScore;
+
+  requestAnimationFrame(runAnalysis);
+}
+
+// ═══════════════════════════════
+// FINAL RESULT
+// ═══════════════════════════════
+function calculateFinalScore() {
+  const avgFace = faceHistory.length
+    ? faceHistory.reduce((a,b)=>a+b,0)/faceHistory.length
+    : 0;
+
+  const avgVoice = voiceHistory.length
+    ? voiceHistory.reduce((a,b)=>a+b,0)/voiceHistory.length
+    : 0;
+
+  const finalScore = Math.round(avgFace * 0.6 + avgVoice * 0.4);
+
+  document.getElementById('faceScore').textContent = Math.round(avgFace);
+  document.getElementById('voiceScore').textContent = Math.round(avgVoice);
+  document.getElementById('finalScore').textContent = finalScore;
+}
+
+// ═══════════════════════════════
+// START ANALYSIS
+// ═══════════════════════════════
+document.getElementById('analyzeBtn').onclick = () => {
+
+  if (!video.src) {
+    alert("Upload video first");
+    return;
+  }
+
+  // RESET
+  faceHistory = [];
+  voiceHistory = [];
+
+  setupAudio();
+
+  video.currentTime = 0;
+  video.play();
+
+  analyzing = true;
+
+  runAnalysis();
+};
+
+// ═══════════════════════════════
+// WHEN VIDEO ENDS → FREEZE RESULT
+// ═══════════════════════════════
+video.addEventListener('ended', () => {
+  analyzing = false;
+  calculateFinalScore();
+});
+</script>
+
+</body>
+</html>
